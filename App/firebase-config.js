@@ -1,9 +1,12 @@
-// Optional cloud sync. Replace these placeholders with your Firebase Web App config.
-// Keep this file in the project; Firebase web config is not a password. Secure data with Firestore rules.
+// Firebase Web App config for cloud sync.
+// Firebase web config is not a password. Data is secured by Firestore rules (see firestore.rules).
 export const firebaseConfig = {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
-  projectId: "YOUR_PROJECT_ID",
-  appId: "YOUR_APP_ID"
+  apiKey: "AIzaSyBOTH40D2mfihFzGUj-QlPBY1Y0poCS0iM",
+  authDomain: "personal-tracker-67fa7.firebaseapp.com",
+  projectId: "personal-tracker-67fa7",
+  storageBucket: "personal-tracker-67fa7.firebasestorage.app",
+  messagingSenderId: "448367218378",
+  appId: "1:448367218378:web:2fabe99a02b0603162ee33",
+  measurementId: "G-S9TB5W0GT9"
 };
 export const cloudEnabled = !Object.values(firebaseConfig).some(v => String(v).startsWith("YOUR_"));

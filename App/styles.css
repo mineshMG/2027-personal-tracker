@@ -56,3 +56,4 @@ summary{cursor:pointer;font-weight:600}.table-wrap{overflow:auto;max-height:360p
 .account-card:not(.signed-in),.date-row{flex-direction:column;align-items:stretch}.account-card:not(.signed-in) .account-actions{justify-content:stretch}.account-actions input{width:100%}.account-card:not(.signed-in) .account-actions .btn{flex:1}.day-nav input{flex:1}
 .save-row{position:static;flex-direction:column;align-items:stretch}.card{padding:16px}.cell{height:14px}.heat-row{grid-template-columns:28px repeat(31,minmax(0,1fr));gap:1px}.toast{bottom:90px;width:max-content;max-width:90vw}.schedule-row{grid-template-columns:1fr 130px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.ai-card p{max-width:75ch;margin-top:8px}

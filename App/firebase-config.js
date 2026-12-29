@@ -10,3 +10,6 @@ export const firebaseConfig = {
   measurementId: "G-S9TB5W0GT9"
 };
 export const cloudEnabled = !Object.values(firebaseConfig).some(v => String(v).startsWith("YOUR_"));
+// AI coach (Firebase AI Logic). The reCAPTCHA Enterprise site key is public; the AI stays off until it is set.
+export const recaptchaSiteKey = "6Lc12FIuAAAAADcO90J-MdoNOLjno0usF9HSyEwG";
+export const aiModel = "gemini-3.8-flash";

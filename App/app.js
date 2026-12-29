@@ -1,5 +1,6 @@
 import { firebaseConfig, cloudEnabled } from './firebase-config.js';
 import { analyse, answers, ask, shiftDate } from './coach.js';
+import { aiConfigured, askAI, resetChat } from './ai.js';
 const TASKS = [
  'Wake up at planned time','Morning exercise or walk','Healthy breakfast and hydration',
  '.NET / architecture study','English speaking practice','Complete key office priorities',
@@ -13,7 +14,7 @@ const fields = ['exercise','weight','energy','study','english','topic','achievem
 let selectedDate = localToday().startsWith('2027') ? localToday() : '2027-01-01', dirty = false;
 let days = JSON.parse(localStorage.getItem('tracker2027_days')||'{}');
 let schedule = JSON.parse(localStorage.getItem('tracker2027_schedule')||'null') || SCHEDULE.map(x=>({name:x[0],time:x[1]}));
-let user = null, db = null, auth = null, cloudReady = false;
+let user = null, app = null, db = null, auth = null, cloudReady = false;
 const localKey = d => `tracker2027_${d}`;
 function toast(msg){$('toast').textContent=msg;$('toast').classList.add('show');setTimeout(()=>$('toast').classList.remove('show'),2600)}
 function localSave(){localStorage.setItem('tracker2027_days',JSON.stringify(days));localStorage.setItem('tracker2027_schedule',JSON.stringify(schedule));}
@@ -24,8 +25,8 @@ function fillForm(data={}){renderTasks(data.checks||[]);fields.forEach(f=>$(f).v
 function updateScore(){const n=$('checklist').querySelectorAll('input:checked').length;const pct=Math.round(n/TASKS.length*100);$('completion').textContent=pct+'%';$('completionRing').style.setProperty('--p',pct);$('habitCount').textContent=`${n} / ${TASKS.length}`}
 function loadDay(){dirty=false; $('dayTitle').textContent=dateLabel(selectedDate);$('dayDate').value=selectedDate;const data=days[selectedDate]||{};fillForm(data);const d=new Date(selectedDate+'T12:00:00');$('yearDay').textContent=`${Math.floor((d-new Date('2027-01-01T00:00:00'))/86400000)+1} / 365`; }
 function renderSchedule(){ $('scheduleList').innerHTML='';schedule.forEach((s,i)=>{const row=document.createElement('div');row.className='schedule-row';const name=document.createElement('span');name.textContent=s.name;const time=document.createElement('input');time.type='time';time.value=s.time;time.setAttribute('aria-label',s.name+' time');time.addEventListener('change',()=>schedule[i].time=time.value);row.append(name,time);$('scheduleList').append(row)}) }
-async function saveDay(){const data=readForm();data.updatedAt=new Date().toISOString();days[selectedDate]=data;localSave();dirty=false;renderProgress();if(cloudReady&&user){try{const {doc,setDoc}=await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js');await setDoc(doc(db,'users',user.uid,'days',selectedDate),data);$('saveStatus').textContent='Saved to your account and this device.';}catch(e){$('saveStatus').textContent='Saved locally; cloud save failed: '+e.message;toast('Cloud save failed. Check your connection.');return}}else{$('saveStatus').textContent='Saved on this device. Configure Firebase for phone/computer sync.';}renderProgress();toast('Daily progress saved');}
-async function saveSchedule(){localSave();if(cloudReady&&user){try{const {doc,setDoc}=await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js');await setDoc(doc(db,'users',user.uid,'settings','schedule'),{schedule});toast('Schedule saved to your account');}catch(e){toast('Saved locally; cloud save failed')}}else toast('Schedule saved on this device')}
+async function saveDay(){const data=readForm();data.updatedAt=new Date().toISOString();days[selectedDate]=data;localSave();dirty=false;renderProgress();if(cloudReady&&user){try{const {doc,setDoc}=await import('https://www.gstatic.com/firebasejs/12.18.0/firebase-firestore.js');await setDoc(doc(db,'users',user.uid,'days',selectedDate),data);$('saveStatus').textContent='Saved to your account and this device.';}catch(e){$('saveStatus').textContent='Saved locally; cloud save failed: '+e.message;toast('Cloud save failed. Check your connection.');return}}else{$('saveStatus').textContent='Saved on this device. Configure Firebase for phone/computer sync.';}renderProgress();toast('Daily progress saved');}
+async function saveSchedule(){localSave();if(cloudReady&&user){try{const {doc,setDoc}=await import('https://www.gstatic.com/firebasejs/12.18.0/firebase-firestore.js');await setDoc(doc(db,'users',user.uid,'settings','schedule'),{schedule});toast('Schedule saved to your account');}catch(e){toast('Saved locally; cloud save failed')}}else toast('Schedule saved on this device')}
 function pad(n){return String(n).padStart(2,'0')}
 function localToday(){const d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`}
 const completionOf=v=>Math.round((v.checks||[]).length/TASKS.length*100);
@@ -51,12 +52,29 @@ function renderProgress(){
  $('dataTable').replaceChildren(...entries.map(([d,v])=>{const tr=el('tr');[shortDate(d),completionOf(v)+'%',v.study||0,v.english||0,v.exercise||0].forEach(x=>tr.append(el('td','',x)));return tr}));
 }
 function say(text,me){$('askLog').append(el('div','msg'+(me?' me':''),text));$('askLog').scrollTop=$('askLog').scrollHeight}
+const aiKey=()=>`tracker2027_ai_${user?.uid}`,aiOn=()=>aiConfigured&&!!user&&localStorage.getItem(aiKey())==='on';
+let asking=false;
+function renderAI(){
+ resetChat();$('askLog').replaceChildren();say('Hi! Pick a question below, or type your own about your habits, study, English, exercise or energy.');
+ $('aiCard').classList.toggle('hidden',!aiConfigured);$('aiToggle').classList.toggle('hidden',!user);$('aiToggle').textContent=aiOn()?'Turn off AI':'Turn on AI';
+ $('aiState').textContent=!user?'AI answers: sign in to use them':aiOn()?'AI answers are on':'AI answers are off';
+ $('coachNote').textContent=aiOn()?'Answers come from Google Gemini and can be wrong.':'Works on this device using simple rules over your saved days. Your entries are not sent to any AI service.';
+}
+// One entry point for chips and typed questions; falls back to the on-device rules if the AI call fails.
+async function askCoach(question,topic){
+ if(asking)return;say(question,true);const ref=referenceDate(),local=()=>{const a=analyse(days,TASKS,ref);return topic?answers[topic](a):ask(question,a)};
+ if(!aiOn())return say(local());
+ asking=true;const uid=user.uid;say('Thinking…');const bubble=$('askLog').lastChild;
+ try{const reply=await Promise.race([askAI(app,uid,question,days,TASKS,ref),new Promise((_,no)=>setTimeout(()=>{resetChat();no(new Error('timeout'))},30000))]);if(user?.uid===uid)bubble.textContent=reply}
+ catch(e){console.error(e);bubble.textContent=(/429|quota|exhausted/i.test(e.message)?'The free AI limit has been reached for now.':'The AI could not answer right now.')+' Here is the on-device answer: '+local()}
+ finally{asking=false;$('askLog').scrollTop=$('askLog').scrollHeight}
+}
 function switchTab(tab){document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));document.querySelectorAll('.panel').forEach(x=>x.classList.toggle('active',x.id===tab));if(tab==='progress')renderProgress()}
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>switchTab(b.dataset.tab)));
 $('dayDate').value=selectedDate;$('dayDate').addEventListener('change',e=>goToDay(e.target.value));$('saveDay').addEventListener('click',saveDay);$('saveSchedule').addEventListener('click',saveSchedule);$('clearChecks').addEventListener('click',()=>{dirty=true;renderTasks([])});$('scheduleList');renderSchedule();loadDay();renderProgress();
 $('exportBtn').addEventListener('click',()=>{const blob=new Blob([JSON.stringify({version:1,days,schedule},null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='2027-personal-tracker-backup.json';a.click();URL.revokeObjectURL(a.href)});
 $('importFile').addEventListener('change',async e=>{const file=e.target.files[0];if(!file)return;try{const data=JSON.parse(await file.text());if(!data.days||!data.schedule)throw new Error('Backup format not recognised');days={...days,...data.days};schedule=data.schedule;localSave();loadDay();renderSchedule();renderProgress();toast('Backup imported')}catch(err){toast('Could not import: '+err.message)}e.target.value=''});
-async function setupFirebase(){if(!cloudEnabled)return;try{const appMod=await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js');const authMod=await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js');const fsMod=await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js');const app=appMod.initializeApp(firebaseConfig);auth=authMod.getAuth(app);db=fsMod.getFirestore(app);cloudReady=true;authMod.onAuthStateChanged(authMod.getAuth(app),async u=>{user=u;$('accountCard').classList.toggle('signed-in',!!u);$('accountStatus').classList.remove('error');if(u)$('password').value='';if(u){$('accountTitle').textContent='Cloud sync enabled';$('accountStatus').textContent=`Signed in as ${u.email}. Your tracker syncs across devices.`;$('logoutBtn').classList.remove('hidden');$('loginBtn').classList.add('hidden');$('signupBtn').classList.add('hidden');$('resetBtn').classList.add('hidden');await loadCloudData(fsMod)}else{$('accountTitle').textContent='Not signed in';$('accountStatus').textContent='Sign in to sync across devices. Local data remains available.';$('logoutBtn').classList.add('hidden');$('loginBtn').classList.remove('hidden');$('signupBtn').classList.remove('hidden');$('resetBtn').classList.remove('hidden')}})}catch(e){$('accountStatus').textContent='Firebase setup needs checking. Local mode is still available.';console.error(e)}}
+async function setupFirebase(){if(!cloudEnabled)return;try{const appMod=await import('https://www.gstatic.com/firebasejs/12.18.0/firebase-app.js');const authMod=await import('https://www.gstatic.com/firebasejs/12.18.0/firebase-auth.js');const fsMod=await import('https://www.gstatic.com/firebasejs/12.18.0/firebase-firestore.js');app=appMod.initializeApp(firebaseConfig);auth=authMod.getAuth(app);db=fsMod.getFirestore(app);cloudReady=true;authMod.onAuthStateChanged(authMod.getAuth(app),async u=>{user=u;renderAI();$('accountCard').classList.toggle('signed-in',!!u);$('accountStatus').classList.remove('error');if(u)$('password').value='';if(u){$('accountTitle').textContent='Cloud sync enabled';$('accountStatus').textContent=`Signed in as ${u.email}. Your tracker syncs across devices.`;$('logoutBtn').classList.remove('hidden');$('loginBtn').classList.add('hidden');$('signupBtn').classList.add('hidden');$('resetBtn').classList.add('hidden');await loadCloudData(fsMod)}else{$('accountTitle').textContent='Not signed in';$('accountStatus').textContent='Sign in to sync across devices. Local data remains available.';$('logoutBtn').classList.add('hidden');$('loginBtn').classList.remove('hidden');$('signupBtn').classList.remove('hidden');$('resetBtn').classList.remove('hidden')}})}catch(e){$('accountStatus').textContent='Firebase setup needs checking. Local mode is still available.';console.error(e)}}
 // Keeps each account's local entries separate when several accounts use one browser.
 function claimLocalData(uid){const owner=localStorage.getItem('tracker2027_owner');if(owner&&owner!==uid){localStorage.setItem(`tracker2027_days_${owner}`,JSON.stringify(days));days=JSON.parse(localStorage.getItem(`tracker2027_days_${uid}`)||'{}');schedule=SCHEDULE.map(x=>({name:x[0],time:x[1]}))}localStorage.setItem('tracker2027_owner',uid)}
 // Merges both ways: the newer copy of each day wins, and days missing from the cloud are uploaded.
@@ -79,7 +97,7 @@ async function accountAction(busyText,needsPassword,action){
  if(!email){$('email').focus();return showAccount('Enter your email first.',true)}
  if(needsPassword&&!password){$('password').focus();return showAccount('Enter your password first.',true)}
  const buttons=['loginBtn','signupBtn','resetBtn'].map($);buttons.forEach(b=>b.disabled=true);showAccount(busyText);
- try{await action(await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js'),email,password)}
+ try{await action(await import('https://www.gstatic.com/firebasejs/12.18.0/firebase-auth.js'),email,password)}
  catch(e){console.error(e);showAccount(AUTH_ERRORS[e.code]||e.message,true)}
  finally{buttons.forEach(b=>b.disabled=false)}
 }
@@ -87,15 +105,15 @@ $('loginBtn').addEventListener('click',()=>accountAction('Signing in…',true,(m
 $('signupBtn').addEventListener('click',()=>accountAction('Creating your account…',true,async(m,email,password)=>{await m.createUserWithEmailAndPassword(auth,email,password);toast('Account created')}));
 $('resetBtn').addEventListener('click',()=>accountAction('Sending reset link…',false,async(m,email)=>{await m.sendPasswordResetEmail(auth,email);showAccount(`If an account exists for ${email}, a password reset link has been sent. Check your inbox and spam folder.`)}));
 $('password').addEventListener('keydown',e=>{if(e.key==='Enter'&&!user)$('loginBtn').click()});
-$('logoutBtn').addEventListener('click',async()=>{const m=await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js');await m.signOut(auth)});
+$('logoutBtn').addEventListener('click',async()=>{const m=await import('https://www.gstatic.com/firebasejs/12.18.0/firebase-auth.js');await m.signOut(auth)});
 $('today').addEventListener('input',e=>{if(e.target.id!=='dayDate')dirty=true});
 $('prevDay').addEventListener('click',()=>goToDay(shiftDate(selectedDate,-1)));$('nextDay').addEventListener('click',()=>goToDay(shiftDate(selectedDate,1)));
 $('heatmap').addEventListener('pointerover',e=>{const d=e.target.dataset.date;if(!d)return hideTip();showTip(e.target,days[d]?completionOf(days[d])+'%':'No entry',shortDate(d))});$('heatmap').addEventListener('pointerleave',hideTip);
 $('heatmap').addEventListener('click',e=>{const d=e.target.dataset.date;if(d&&goToDay(d)){hideTip();switchTab('today');scrollTo(0,0)}});
 $('openCoach').addEventListener('click',()=>switchTab('coach'));
-document.querySelectorAll('[data-ask]').forEach(b=>b.addEventListener('click',()=>{say(b.textContent,true);say(answers[b.dataset.ask](analyse(days,TASKS,referenceDate())))}));
-$('askForm').addEventListener('submit',e=>{e.preventDefault();const q=$('askInput').value.trim();if(!q)return;say(q,true);say(ask(q,analyse(days,TASKS,referenceDate())));$('askInput').value=''});
-say('Hi! Pick a question below, or type your own about your habits, study, English, exercise or energy.');
+document.querySelectorAll('[data-ask]').forEach(b=>b.addEventListener('click',()=>askCoach(b.textContent,b.dataset.ask)));
+$('askForm').addEventListener('submit',e=>{e.preventDefault();const q=$('askInput').value.trim();if(!q||asking)return;$('askInput').value='';askCoach(q)});
+$('aiToggle').addEventListener('click',()=>{localStorage.setItem(aiKey(),aiOn()?'off':'on');renderAI()});renderAI();
 {const h=new Date().getHours();$('greeting').textContent=h<12?'Good morning':h<17?'Good afternoon':'Good evening';$('todayLine').textContent=dateLabel(localToday())}
 setupFirebase();
 let deferredPrompt;$('installBtn').addEventListener('click',async()=>{if(deferredPrompt){deferredPrompt.prompt();deferredPrompt=null}});window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('installBtn').classList.remove('hidden')});if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(console.error));
